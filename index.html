@@ -328,8 +328,9 @@
                     <label class="block text-sm font-bold mb-2 text-gray-700">เลือกกิจกรรมเพื่อเรียกดูข้อมูล</label>
                     <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
                         <select id="admin-activity-select" class="w-full md:flex-1 p-3 border-2 rounded-lg bg-white outline-none focus:border-red-400 font-bold"></select>
-                        <div class="flex gap-2 w-full md:w-auto">
+                        <div class="flex flex-wrap gap-2 w-full md:w-auto">
                             <button onclick="loadDashboardData('ADMIN')" class="bg-red-600 hover:bg-red-700 text-white px-6 py-3 rounded-lg font-bold shadow-md flex-1 md:flex-none transition"><i class="fa-solid fa-search"></i> ค้นหา</button>
+                            <button id="btn-edit-act-time" onclick="openEditActivityTimeModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3 rounded-lg font-bold shadow-md flex-1 md:flex-none hidden whitespace-nowrap transition"><i class="fa-solid fa-clock"></i> แก้ไขเวลา</button>
                             <button id="btn-toggle-vis" onclick="toggleVisibility()" class="bg-yellow-500 hover:bg-yellow-600 text-white px-4 py-3 rounded-lg font-bold shadow-md flex-1 md:flex-none hidden whitespace-nowrap transition border border-yellow-600"><i class="fa-solid fa-eye-slash"></i> ซ่อน</button>
                             <button id="btn-delete-act" onclick="deleteActivity()" class="bg-gray-800 hover:bg-gray-900 text-white px-4 py-3 rounded-lg font-bold shadow-md flex-1 md:flex-none whitespace-nowrap transition"><i class="fa-solid fa-trash-can"></i> ลบ</button>
                         </div>
@@ -558,6 +559,13 @@
             return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()+543} เวลา ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')} น.`;
         };
 
+        const toDateTimeLocal = (ts) => {
+            if(!ts || isNaN(ts)) return '';
+            const d = new Date(ts);
+            const pad = (n) => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        };
+
         function activateLateMode() {
             lateModeActive = true;
             manageTimeState();
@@ -701,7 +709,15 @@
                 
                 extraPanel.innerHTML = '';
 
-                let lateEnd = c.requireCheckout ? c.checkoutEnd : (c.regEnd + 3600000); 
+                let lateEnd = c.requireCheckout ? c.checkoutEnd : (c.regEnd + 3600000);
+
+                // เปลี่ยนกิจกรรมถัดไปอัตโนมัติเมื่อถึงเวลาเริ่มกิจกรรมถัดไป หรือเมื่อกิจกรรมปัจจุบันสิ้นสุดแล้วและมีกิจกรรมถัดไปรออยู่
+                if (c.nextActStart > 0 && (now >= c.nextActStart || now > lateEnd)) {
+                    clearInterval(countdownTimer);
+                    lateModeActive = false;
+                    initFrontPage();
+                    return;
+                }
 
                 if (now < c.regStart) {
                     let diff = c.regStart - now;
@@ -1231,9 +1247,116 @@
                         Alert.fire('สำเร็จ', res.message, 'success').then(()=> { 
                             nameEl.value = ''; initFrontPage(); switchView('view-home'); 
                         });
-                    } else { Alert.fire('ผิดพลาด', res.message, 'error'); }
+                    } else { Alert.fire('ไม่สามารถสร้างกิจกรรมได้', res.message, 'error'); }
                 })
                 .catch(handleBackendError);
+        }
+
+        function openEditActivityTimeModal() {
+            const selectEl = document.getElementById('admin-activity-select');
+            if(!selectEl || !selectEl.value) return Alert.fire('แจ้งเตือน', 'กรุณาเลือกกิจกรรมก่อน', 'warning');
+
+            const actId = selectEl.value;
+            const info = dashboardActivityInfo;
+            if(!info || !info.name) return;
+
+            let checkoutHtml = '';
+            if (info.requireCheckout) {
+                checkoutHtml = `
+                    <div class="mt-4 pt-3 border-t border-gray-200">
+                        <p class="text-left text-sm font-bold text-indigo-700 mb-2"><i class="fa-solid fa-clock-rotate-left"></i> ห้วงเวลาลงทะเบียนขากลับ</p>
+                        <div class="text-left mb-2">
+                            <label class="block text-xs font-bold text-gray-600 mb-1">เริ่มลงทะเบียนกลับ</label>
+                            <input type="datetime-local" id="edit-checkout-start" value="${toDateTimeLocal(info.checkoutStart)}" class="w-full p-2.5 border rounded-lg bg-slate-50 outline-none focus:border-indigo-500">
+                        </div>
+                        <div class="text-left">
+                            <label class="block text-xs font-bold text-gray-600 mb-1">สิ้นสุดลงทะเบียนกลับ</label>
+                            <input type="datetime-local" id="edit-checkout-end" value="${toDateTimeLocal(info.checkoutEnd)}" class="w-full p-2.5 border rounded-lg bg-slate-50 outline-none focus:border-indigo-500">
+                        </div>
+                    </div>
+                `;
+            }
+
+            Swal.fire({
+                title: 'แก้ไขเวลาลงทะเบียน',
+                html: `
+                    <div class="text-left mb-3 text-sm text-gray-700 bg-gray-50 p-2.5 rounded-lg border"><b>กิจกรรม:</b> ${info.name}</div>
+                    <p class="text-left text-sm font-bold text-yellow-700 mb-2"><i class="fa-solid fa-clock"></i> ห้วงเวลาลงทะเบียนขามา</p>
+                    <div class="text-left mb-2">
+                        <label class="block text-xs font-bold text-gray-600 mb-1">เริ่มลงทะเบียนมา</label>
+                        <input type="datetime-local" id="edit-reg-start" value="${toDateTimeLocal(info.regStart)}" class="w-full p-2.5 border rounded-lg bg-slate-50 outline-none focus:border-yellow-500">
+                    </div>
+                    <div class="text-left">
+                        <label class="block text-xs font-bold text-gray-600 mb-1">สิ้นสุดลงทะเบียนมา</label>
+                        <input type="datetime-local" id="edit-reg-end" value="${toDateTimeLocal(info.regEnd)}" class="w-full p-2.5 border rounded-lg bg-slate-50 outline-none focus:border-yellow-500">
+                    </div>
+                    ${checkoutHtml}
+                `,
+                showCancelButton: true,
+                confirmButtonText: 'บันทึกเวลาใหม่',
+                cancelButtonText: 'ยกเลิก',
+                confirmButtonColor: '#4f46e5',
+                preConfirm: () => {
+                    const regStartVal = document.getElementById('edit-reg-start').value;
+                    const regEndVal = document.getElementById('edit-reg-end').value;
+                    const regStartTs = new Date(regStartVal).getTime();
+                    const regEndTs = new Date(regEndVal).getTime();
+
+                    if (isNaN(regStartTs) || isNaN(regEndTs)) {
+                        Swal.showValidationMessage('กรุณาระบุเวลาลงทะเบียนขามาให้ครบถ้วน');
+                        return false;
+                    }
+                    if (regStartTs >= regEndTs) {
+                        Swal.showValidationMessage('เวลาสิ้นสุดลงทะเบียนขามา ต้องมากกว่าเวลาเริ่ม');
+                        return false;
+                    }
+
+                    let checkoutStartTs = 0, checkoutEndTs = 0;
+                    if (info.requireCheckout) {
+                        const cStartVal = document.getElementById('edit-checkout-start').value;
+                        const cEndVal = document.getElementById('edit-checkout-end').value;
+                        checkoutStartTs = new Date(cStartVal).getTime();
+                        checkoutEndTs = new Date(cEndVal).getTime();
+
+                        if (isNaN(checkoutStartTs) || isNaN(checkoutEndTs)) {
+                            Swal.showValidationMessage('กรุณาระบุเวลาลงทะเบียนขากลับให้ครบถ้วน');
+                            return false;
+                        }
+                        if (checkoutStartTs >= checkoutEndTs) {
+                            Swal.showValidationMessage('เวลาสิ้นสุดลงทะเบียนขากลับ ต้องมากกว่าเวลาเริ่ม');
+                            return false;
+                        }
+                        if (regEndTs > checkoutStartTs) {
+                            Swal.showValidationMessage('เวลาเริ่มลงทะเบียนขากลับ ต้องไม่น้อยกว่าเวลาสิ้นสุดลงทะเบียนขามา');
+                            return false;
+                        }
+                    }
+
+                    return {
+                        activityId: actId,
+                        regStartTs: regStartTs,
+                        regEndTs: regEndTs,
+                        checkoutStartTs: checkoutStartTs,
+                        checkoutEndTs: checkoutEndTs
+                    };
+                }
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    showLoading("กำลังอัปเดตเวลาลงทะเบียน...");
+                    callServer('adminUpdateActivityTime', { data: result.value })
+                        .then(res => {
+                            hideLoading();
+                            if (res.success) {
+                                Alert.fire('สำเร็จ', res.message, 'success').then(() => {
+                                    loadDashboardData('ADMIN');
+                                });
+                            } else {
+                                Alert.fire('ไม่สามารถแก้ไขเวลาได้', res.message, 'error');
+                            }
+                        })
+                        .catch(handleBackendError);
+                }
+            });
         }
 
         function deleteActivity() {
@@ -1380,6 +1503,10 @@
                                 if(tbodyEl) tbodyEl.innerHTML = '';
                                 const statsEl = document.getElementById(mode === 'PUBLIC' ? 'pub-stats-container' : 'adm-stats-container'); 
                                 if(statsEl) statsEl.classList.add('hidden');
+                                if(mode === 'ADMIN') {
+                                    const btnEditTime = document.getElementById('btn-edit-act-time');
+                                    if(btnEditTime) btnEditTime.classList.add('hidden');
+                                }
                             }
                         }
                     } catch(e) { handleBackendError(e); } 
@@ -1488,6 +1615,9 @@
             }
 
             if(mode === 'ADMIN') {
+                const btnEditTime = document.getElementById('btn-edit-act-time');
+                if(btnEditTime) btnEditTime.classList.remove('hidden');
+
                 const btnToggle = document.getElementById('btn-toggle-vis');
                 if(btnToggle) {
                     btnToggle.classList.remove('hidden');
